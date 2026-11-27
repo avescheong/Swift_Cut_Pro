@@ -1,0 +1,6 @@
+{
+  "name": "FrameCut Studio",
+  "description": "Windows-grade 4K multitrack video editor with drag-and-drop timeline, precision trimming, custom transitions, and hardware-accelerated MP4/MOV export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
