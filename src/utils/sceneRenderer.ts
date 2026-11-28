@@ -566,18 +566,22 @@ function drawClipContent(
   w: number,
   h: number,
   timelineTime: number,
-  mediaCache: MediaElementCache
+  mediaCache: MediaElementCache,
+  applyColorInCanvas: boolean
 ): void {
   const localTime = Math.max(0, clip.trimIn + (timelineTime - clip.start) * (clip.speed || 1));
 
   ctx.save();
 
-  // Apply color grading via canvas filter
-  const b = 100 + clip.color.brightness;
-  const c = 100 + clip.color.contrast;
-  const s = 100 + clip.color.saturation;
-  if (b !== 100 || c !== 100 || s !== 100) {
-    ctx.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%)`;
+  // In live ProgramMonitor, color grading runs in real-time via CSS filters on the canvas element.
+  // During video export (applyColorInCanvas=true), bake all color corrections directly into pixels.
+  if (applyColorInCanvas) {
+    const b = 100 + clip.color.brightness;
+    const c = 100 + clip.color.contrast;
+    const s = 100 + clip.color.saturation;
+    if (b !== 100 || c !== 100 || s !== 100) {
+      ctx.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%)`;
+    }
   }
 
   // Apply transform centered
@@ -638,6 +642,40 @@ function drawClipContent(
   } else {
     ctx.fillStyle = '#18202C';
     ctx.fillRect(0, 0, w, h);
+  }
+
+  // Bake advanced white balance & tone controls on export
+  if (applyColorInCanvas && clip.kind !== 'title') {
+    ctx.filter = 'none';
+    const { temperature = 0, tint = 0, shadows = 0, highlights = 0 } = clip.color;
+    if (temperature !== 0) {
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.fillStyle =
+        temperature > 0
+          ? `rgba(255, 168, 76, ${Math.min(0.45, Math.abs(temperature) / 180)})`
+          : `rgba(76, 162, 255, ${Math.min(0.45, Math.abs(temperature) / 180)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (tint !== 0) {
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.fillStyle =
+        tint > 0
+          ? `rgba(232, 92, 210, ${Math.min(0.4, Math.abs(tint) / 200)})`
+          : `rgba(82, 214, 130, ${Math.min(0.4, Math.abs(tint) / 200)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (shadows !== 0) {
+      ctx.globalCompositeOperation = shadows > 0 ? 'lighten' : 'multiply';
+      const amt = Math.min(0.35, Math.abs(shadows) / 240);
+      ctx.fillStyle = shadows > 0 ? `rgba(110, 118, 132, ${amt})` : `rgba(10, 12, 18, ${amt})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (highlights !== 0) {
+      ctx.globalCompositeOperation = highlights > 0 ? 'screen' : 'darken';
+      const amt = Math.min(0.35, Math.abs(highlights) / 240);
+      ctx.fillStyle = highlights > 0 ? `rgba(255, 252, 245, ${amt})` : `rgba(180, 184, 194, ${amt})`;
+      ctx.fillRect(0, 0, w, h);
+    }
   }
 
   ctx.restore();
@@ -828,6 +866,7 @@ export function renderCompositeFrame(params: {
   assets: MediaAsset[];
   mediaCache: MediaElementCache;
   showSafeMargins?: boolean;
+  applyColorInCanvas?: boolean;
 }): { activeTransitionLabel: string | null } {
   const {
     ctx,
@@ -839,6 +878,7 @@ export function renderCompositeFrame(params: {
     assets,
     mediaCache,
     showSafeMargins = false,
+    applyColorInCanvas = false,
   } = params;
 
   ctx.save();
@@ -869,7 +909,7 @@ export function renderCompositeFrame(params: {
       layerCtx.clearRect(0, 0, w, h);
 
       const asset = assetMap.get(clip.assetId);
-      drawClipContent(layerCtx, clip, asset, w, h, timelineTime, mediaCache);
+      drawClipContent(layerCtx, clip, asset, w, h, timelineTime, mediaCache, applyColorInCanvas);
 
       const elapsed = timelineTime - clip.start;
       const remaining = clip.start + clip.duration - timelineTime;

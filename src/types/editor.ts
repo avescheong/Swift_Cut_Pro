@@ -65,6 +65,10 @@ export interface ClipColorGrade {
   brightness: number;
   contrast: number;
   saturation: number;
+  temperature: number; // -100 (cool) to +100 (warm)
+  tint: number; // -100 (green) to +100 (magenta)
+  shadows: number; // -100 (crush) to +100 (lift)
+  highlights: number; // -100 (recover) to +100 (boost)
 }
 
 export interface ClipTransform {

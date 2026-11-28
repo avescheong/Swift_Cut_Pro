@@ -13,6 +13,7 @@ import {
   buildDeterministicWaveform,
 } from './data/presets';
 import type {
+  ClipColorGrade,
   EditorTool,
   LeftPanelTab,
   MediaAsset,
@@ -33,26 +34,41 @@ import {
 import { detectHardwareCapabilities } from './utils/hardwareDetect';
 import { MediaElementCache } from './utils/sceneRenderer';
 import { TimelineAudioEngine } from './utils/audioSynth';
+import { DEFAULT_COLOR_GRADE } from './utils/colorGrading';
+import {
+  clearWorkspaceStorage,
+  loadWorkspaceFromStorage,
+  saveWorkspaceToStorage,
+} from './utils/projectStorage';
+
+const BUILTIN_ASSET_IDS = new Set(INITIAL_MEDIA_ASSETS.map((a) => a.id));
 
 export default function App() {
   const hardware = useMemo(() => detectHardwareCapabilities(), []);
+  const restored = useMemo(() => loadWorkspaceFromStorage(), []);
 
-  const [project, setProject] = useState<ProjectSettings>({
-    name: 'Northern Horizons 4K',
-    resolutionId: '4k',
-    fps: 30,
-    hardwareEncoder: hardware.recommendedWindowsEncoder,
-    previewScale: 1,
-    showSafeMargins: false,
-  });
+  const defaultProject: ProjectSettings = useMemo(
+    () => ({
+      name: 'Northern Horizons 4K',
+      resolutionId: '4k',
+      fps: 30,
+      hardwareEncoder: hardware.recommendedWindowsEncoder,
+      previewScale: 1,
+      showSafeMargins: false,
+    }),
+    [hardware.recommendedWindowsEncoder]
+  );
 
+  const [project, setProject] = useState<ProjectSettings>(restored?.project ?? defaultProject);
   const [assets, setAssets] = useState<MediaAsset[]>(INITIAL_MEDIA_ASSETS);
-  const [tracks, setTracks] = useState<Track[]>(INITIAL_TRACKS);
-  const [clips, setClips] = useState<TimelineClip[]>(INITIAL_CLIPS);
+  const [tracks, setTracks] = useState<Track[]>(restored?.tracks ?? INITIAL_TRACKS);
+  const [clips, setClips] = useState<TimelineClip[]>(restored?.clips ?? INITIAL_CLIPS);
   const [undoStack, setUndoStack] = useState<TimelineClip[][]>([]);
   const [redoStack, setRedoStack] = useState<TimelineClip[][]>([]);
 
-  const [selectedClipId, setSelectedClipId] = useState<string | null>('clip-alpine-1');
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(
+    restored?.clips[0]?.id ?? 'clip-alpine-1'
+  );
   const [activeTab, setActiveTab] = useState<LeftPanelTab>('media');
   const [activeTool, setActiveTool] = useState<EditorTool>('select');
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -63,6 +79,8 @@ export default function App() {
   const [masterVolume, setMasterVolume] = useState(85);
   const [isMuted, setIsMuted] = useState(false);
   const [meterLevels, setMeterLevels] = useState({ leftDb: 0, rightDb: 0 });
+  const [splitWipeEnabled, setSplitWipeEnabled] = useState(false);
+  const [showScopes, setShowScopes] = useState(false);
 
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
@@ -73,6 +91,9 @@ export default function App() {
   });
   const audioEngineRef = useRef<TimelineAudioEngine | null>(null);
   const idCounterRef = useRef(100);
+  const sliderStartClipsRef = useRef<TimelineClip[] | null>(null);
+  const latestClipsRef = useRef<TimelineClip[]>(clips);
+  latestClipsRef.current = clips;
 
   const nextId = useCallback((prefix: string) => {
     idCounterRef.current += 1;
@@ -85,6 +106,26 @@ export default function App() {
     () => clips.find((c) => c.id === selectedClipId) ?? null,
     [clips, selectedClipId]
   );
+
+  // Debounced auto-save to localStorage so edits survive browser reloads
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveWorkspaceToStorage(project, tracks, clips, BUILTIN_ASSET_IDS);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [project, tracks, clips]);
+
+  const handleResetWorkspace = useCallback(() => {
+    clearWorkspaceStorage();
+    setIsPlaying(false);
+    setProject(defaultProject);
+    setTracks(INITIAL_TRACKS);
+    setClips(INITIAL_CLIPS);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedClipId('clip-alpine-1');
+    setPlayhead(2.2);
+  }, [defaultProject]);
 
   // History helper
   const commitClips = useCallback((nextClips: TimelineClip[]) => {
@@ -100,6 +141,28 @@ export default function App() {
     setUndoStack((stack) => [...stack.slice(-29), prevClips]);
     setRedoStack([]);
     setClips(nextClips);
+  }, []);
+
+  const handleBeginSliderEdit = useCallback(() => {
+    if (!sliderStartClipsRef.current) {
+      sliderStartClipsRef.current = latestClipsRef.current;
+    }
+  }, []);
+
+  const handleUpdateClipTransient = useCallback(
+    (clipId: string, updater: (clip: TimelineClip) => TimelineClip) => {
+      setClips((prev) => prev.map((c) => (c.id === clipId ? updater(c) : c)));
+    },
+    []
+  );
+
+  const handleCommitSliderEdit = useCallback(() => {
+    const startSnap = sliderStartClipsRef.current;
+    sliderStartClipsRef.current = null;
+    if (startSnap && startSnap !== latestClipsRef.current) {
+      setUndoStack((stack) => [...stack.slice(-29), startSnap]);
+      setRedoStack([]);
+    }
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -311,7 +374,7 @@ export default function App() {
             fadeIn: 0,
             fadeOut: 0,
             transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-            color: { brightness: 0, contrast: 0, saturation: 0 },
+            color: { ...DEFAULT_COLOR_GRADE },
           };
           commitClips([...clips, newClip]);
           setSelectedClipId(clipId);
@@ -356,7 +419,7 @@ export default function App() {
         fadeIn: asset.kind === 'audio' ? 0.5 : 0,
         fadeOut: asset.kind === 'audio' ? 0.5 : 0,
         transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-        color: { brightness: 0, contrast: 0, saturation: 0 },
+        color: { ...DEFAULT_COLOR_GRADE },
       };
 
       commitClips([...clips, newClip]);
@@ -392,7 +455,7 @@ export default function App() {
         fadeIn: 0,
         fadeOut: 0,
         transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-        color: { brightness: 0, contrast: 0, saturation: 0 },
+        color: { ...DEFAULT_COLOR_GRADE },
         transitionIn: {
           type: 'cross-dissolve',
           duration: 0.4,
@@ -440,6 +503,16 @@ export default function App() {
   const handleUpdateClip = useCallback(
     (clipId: string, updater: (clip: TimelineClip) => TimelineClip) => {
       const next = clips.map((c) => (c.id === clipId ? updater(c) : c));
+      commitClips(next);
+    },
+    [clips, commitClips]
+  );
+
+  const handleApplyColorToAllClips = useCallback(
+    (grade: ClipColorGrade) => {
+      const next = clips.map((c) =>
+        c.kind === 'video' || c.kind === 'image' ? { ...c, color: { ...grade } } : c
+      );
       commitClips(next);
     },
     [clips, commitClips]
@@ -561,6 +634,13 @@ export default function App() {
         return;
       }
 
+      if (e.key === 'Escape') {
+        if (!isExportOpen && !isShortcutsOpen && selectedClipId) {
+          setSelectedClipId(null);
+        }
+        return;
+      }
+
       if (e.code === 'Space') {
         e.preventDefault();
         setIsPlaying((p) => !p);
@@ -571,15 +651,30 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         handleSplitAtPlayhead();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        if (selectedClipId) {
+          e.preventDefault();
+          handleDuplicateClip(selectedClipId);
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        handleUndo();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         handleRedo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
+        setIsPlaying(false);
         setIsExportOpen(true);
+      } else if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey) {
+        setSplitWipeEnabled((v) => !v);
+      } else if (e.shiftKey && (e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setShowScopes((v) => !v);
       } else if (e.key === 'n' || e.key === 'N') {
         setSnapEnabled((s) => !s);
       } else if (e.key === 'q' || e.key === 'Q') {
@@ -617,11 +712,14 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     handleDeleteClip,
+    handleDuplicateClip,
     handleRedo,
     handleSplitAtPlayhead,
     handleStepFrame,
     handleTrimSelectedToPlayhead,
     handleUndo,
+    isExportOpen,
+    isShortcutsOpen,
     selectedClipId,
     timelineDuration,
   ]);
@@ -668,7 +766,12 @@ export default function App() {
           tracks={tracks}
           clips={clips}
           assets={assets}
+          selectedClipId={selectedClipId}
           mediaCache={mediaCacheRef.current}
+          splitWipeEnabled={splitWipeEnabled}
+          showScopes={showScopes}
+          onToggleSplitWipe={() => setSplitWipeEnabled((v) => !v)}
+          onToggleScopes={() => setShowScopes((v) => !v)}
           onTogglePlay={() => setIsPlaying((p) => !p)}
           onSeek={(t) => {
             setIsPlaying(false);
@@ -686,12 +789,18 @@ export default function App() {
 
         <InspectorPanel
           selectedClip={selectedClip}
+          assets={assets}
           project={project}
           hardware={hardware}
           onUpdateClip={handleUpdateClip}
+          onUpdateClipTransient={handleUpdateClipTransient}
+          onBeginSliderEdit={handleBeginSliderEdit}
+          onCommitSliderEdit={handleCommitSliderEdit}
+          onApplyColorToAllClips={handleApplyColorToAllClips}
           onDeleteClip={(id) => handleDeleteClip(id, false)}
           onDuplicateClip={handleDuplicateClip}
           onUpdateProject={(patch) => setProject((prev) => ({ ...prev, ...patch }))}
+          onResetWorkspace={handleResetWorkspace}
         />
       </main>
 
@@ -745,6 +854,7 @@ export default function App() {
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         project={project}
+        playhead={playhead}
         timelineDuration={timelineDuration}
         tracks={tracks}
         clips={clips}

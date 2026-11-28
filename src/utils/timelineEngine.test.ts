@@ -33,7 +33,15 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
     fadeIn: 0,
     fadeOut: 0,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: {
+      brightness: 0,
+      contrast: 0,
+      saturation: 0,
+      temperature: 0,
+      tint: 0,
+      shadows: 0,
+      highlights: 0,
+    },
     ...overrides,
   };
 }

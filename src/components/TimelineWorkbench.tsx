@@ -37,6 +37,19 @@ import {
   trimClipOut,
 } from '../utils/timelineEngine';
 import { getProceduralThumbnail } from '../utils/sceneRenderer';
+import { isColorGradeNeutral } from '../utils/colorGrading';
+
+const SHORT_TRANSITION_LABELS: Record<string, string> = {
+  'cross-dissolve': 'Dissolve',
+  'dip-to-black': 'Dip Black',
+  'dip-to-white': 'Dip White',
+  'directional-wipe': 'Wipe',
+  'slide-over': 'Slide',
+  'zoom-blur': 'Zoom',
+  'zoom-push': 'Zoom',
+  'film-burn': 'Burn',
+  'radial-iris': 'Iris',
+};
 
 interface TimelineWorkbenchProps {
   tracks: Track[];
@@ -123,13 +136,29 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
 }) => {
   const [pixelsPerSecond, setPixelsPerSecond] = useState(56);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
+  const [hoverRulerTime, setHoverRulerTime] = useState<number | null>(null);
   const [dragHoverTrackId, setDragHoverTrackId] = useState<string | null>(null);
-  const [dragHoverClipId, setDragHoverClipId] = useState<string | null>(null);
+  const [dragHoverClipEdge, setDragHoverClipEdge] = useState<{
+    clipId: string;
+    edge: 'in' | 'out';
+  } | null>(null);
+  const trackHeaderScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const interactionRef = useRef<DragInteraction | null>(null);
   const latestClipsRef = useRef<TimelineClip[]>(clips);
   latestClipsRef.current = clips;
+
+  const syncVerticalScroll = (source: 'headers' | 'lanes') => {
+    const headers = trackHeaderScrollRef.current;
+    const lanes = scrollContainerRef.current;
+    if (!headers || !lanes) return;
+    if (source === 'lanes' && headers.scrollTop !== lanes.scrollTop) {
+      headers.scrollTop = lanes.scrollTop;
+    } else if (source === 'headers' && lanes.scrollTop !== headers.scrollTop) {
+      lanes.scrollTop = headers.scrollTop;
+    }
+  };
 
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
 
@@ -298,7 +327,7 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
   const handleLaneDrop = (e: React.DragEvent<HTMLDivElement>, track: Track) => {
     e.preventDefault();
     setDragHoverTrackId(null);
-    setDragHoverClipId(null);
+    setDragHoverClipEdge(null);
     if (track.locked) return;
 
     const dropTime = clientXToTime(e.clientX);
@@ -338,7 +367,7 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
     if (!trPayload) return;
     e.preventDefault();
     e.stopPropagation();
-    setDragHoverClipId(null);
+    setDragHoverClipEdge(null);
     if (clip.kind === 'audio') return;
 
     try {
@@ -557,10 +586,15 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
 
       {/* Main Multitrack Body */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Track Header Column */}
-        <div className="w-[172px] shrink-0 bg-[#14171D] border-r border-[#262B36] flex flex-col overflow-y-auto">
+        {/* Track Header Column (Vertically Synced with Lanes) */}
+        <div
+          ref={trackHeaderScrollRef}
+          data-testid="timeline-track-headers"
+          onScroll={() => syncVerticalScroll('headers')}
+          className="w-[172px] shrink-0 bg-[#14171D] border-r border-[#262B36] flex flex-col overflow-y-auto"
+        >
           {/* Corner Ruler Header */}
-          <div className="h-7 px-3 border-b border-[#262B36] bg-[#11141A] flex items-center justify-between text-[10px] font-mono-tabular text-[#7A8499] shrink-0">
+          <div className="h-7 px-3 border-b border-[#262B36] bg-[#11141A] flex items-center justify-between text-[10px] font-mono-tabular text-[#7A8499] shrink-0 sticky top-0 z-20">
             <span>TRACKS ({tracks.length})</span>
             <span>{fps} FPS</span>
           </div>
@@ -680,6 +714,15 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
         {/* Scrollable Ruler + Track Lanes */}
         <div
           ref={scrollContainerRef}
+          data-testid="timeline-lanes-scroll"
+          onScroll={() => syncVerticalScroll('lanes')}
+          onWheel={(e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              const delta = e.deltaY > 0 ? -8 : 8;
+              setPixelsPerSecond((p) => clamp(p + delta, 20, 140));
+            }
+          }}
           className="flex-1 overflow-auto bg-[#0D0F13] relative"
           onClick={() => onSelectClip(null)}
         >
@@ -687,6 +730,8 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
             {/* Time Ruler */}
             <div
               onPointerDown={handleRulerPointerDown}
+              onPointerMove={(e) => setHoverRulerTime(clientXToTime(e.clientX))}
+              onPointerLeave={() => setHoverRulerTime(null)}
               onClick={(e) => e.stopPropagation()}
               data-testid="timeline-ruler"
               className="h-7 bg-[#11141A] border-b border-[#262B36] relative cursor-ew-resize sticky top-0 z-20"
@@ -703,6 +748,15 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
                   <div className="w-px h-2 bg-[#333B4C]" />
                 </div>
               ))}
+              {hoverRulerTime !== null && (
+                <div
+                  aria-hidden="true"
+                  style={{ left: hoverRulerTime * pixelsPerSecond }}
+                  className="absolute top-0.5 px-1 py-0.5 -translate-x-1/2 bg-[#1D2433] border border-[#3B82F6]/50 rounded text-[9px] font-mono-tabular text-[#93C5FD] pointer-events-none leading-none z-30"
+                >
+                  {formatCompactDuration(hoverRulerTime)}
+                </div>
+              )}
             </div>
 
             {/* Track Lanes */}
@@ -741,7 +795,12 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
                     const leftPx = clip.start * pixelsPerSecond;
                     const widthPx = Math.max(22, clip.duration * pixelsPerSecond);
                     const isSelected = clip.id === selectedClipId;
-                    const isTrHover = dragHoverClipId === clip.id;
+                    const hoveredEdge =
+                      dragHoverClipEdge?.clipId === clip.id ? dragHoverClipEdge.edge : null;
+                    const isGradedClip =
+                      (clip.kind === 'video' || clip.kind === 'image') &&
+                      !isColorGradeNeutral(clip.color);
+                    const hasSpeedRamp = Math.abs((clip.speed || 1) - 1) > 0.01;
                     const asset = assetMap.get(clip.assetId);
                     const thumb =
                       asset?.thumbnailDataUrl ||
@@ -756,10 +815,26 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
                         ? 'bg-[#35234C] border-[#6B46A3]'
                         : 'bg-[#193252] border-[#2B548A]';
 
+                    const inRibbonWidth =
+                      clip.transitionIn && clip.transitionIn.type !== 'none'
+                        ? Math.min(
+                            widthPx * 0.44,
+                            Math.max(16, clip.transitionIn.duration * pixelsPerSecond)
+                          )
+                        : 0;
+                    const outRibbonWidth =
+                      clip.transitionOut && clip.transitionOut.type !== 'none'
+                        ? Math.min(
+                            widthPx * 0.44,
+                            Math.max(16, clip.transitionOut.duration * pixelsPerSecond)
+                          )
+                        : 0;
+
                     return (
                       <div
                         key={clip.id}
                         data-testid={`timeline-clip-${clip.id}`}
+                        data-graded={isGradedClip ? 'true' : 'false'}
                         role="button"
                         tabIndex={0}
                         aria-label={`Clip ${clip.name} on ${track.name}, starts at ${clip.start.toFixed(1)}s, duration ${clip.duration.toFixed(1)}s`}
@@ -784,21 +859,36 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
                           if (e.dataTransfer.types.includes('application/x-framecut-transition')) {
                             e.preventDefault();
                             e.stopPropagation();
-                            setDragHoverClipId(clip.id);
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const edge: 'in' | 'out' =
+                              e.clientX - rect.left < rect.width / 2 ? 'in' : 'out';
+                            setDragHoverClipEdge({ clipId: clip.id, edge });
                           }
                         }}
                         onDragLeave={() => {
-                          if (dragHoverClipId === clip.id) setDragHoverClipId(null);
+                          if (dragHoverClipEdge?.clipId === clip.id) setDragHoverClipEdge(null);
                         }}
                         onDrop={(e) => handleClipDrop(e, clip)}
                         className={`absolute rounded-[4px] border overflow-hidden group transition-shadow ${bgClass} ${
                           isSelected
                             ? 'ring-2 ring-[#60A5FA] border-[#60A5FA] z-10'
-                            : isTrHover
+                            : hoveredEdge
                             ? 'ring-2 ring-[#F59E0B] z-10'
                             : 'hover:brightness-110'
                         } ${activeTool === 'razor' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
                       >
+                        {/* Edge-Aware Transition Drop Target Highlight */}
+                        {hoveredEdge && (
+                          <div
+                            aria-hidden="true"
+                            className={`absolute top-0 bottom-0 w-1/2 bg-[#F59E0B]/25 border-[#FBBF24] pointer-events-none z-20 flex items-center justify-center text-[10px] font-semibold text-[#FEF3C7] ${
+                              hoveredEdge === 'in' ? 'left-0 border-r' : 'right-0 border-l'
+                            }`}
+                          >
+                            Drop {hoveredEdge === 'in' ? 'In' : 'Out'}
+                          </div>
+                        )}
+
                         {/* Filmstrip thumbnail tint on video clips */}
                         {thumb && (
                           <div
@@ -828,14 +918,15 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
                         {clip.transitionIn && clip.transitionIn.type !== 'none' && (
                           <div
                             title={`Transition In: ${clip.transitionIn.type} (${clip.transitionIn.duration.toFixed(1)}s)`}
-                            style={{
-                              width: Math.min(widthPx * 0.44, Math.max(18, clip.transitionIn.duration * pixelsPerSecond)),
-                            }}
-                            className="absolute left-0 bottom-0 h-4 bg-[#D97706]/85 border-t border-r border-[#FBBF24]/80 rounded-tr-[3px] pointer-events-none flex items-center px-1.5"
+                            style={{ width: inRibbonWidth }}
+                            className="absolute left-0 bottom-0 h-3.5 bg-[#D97706]/85 border-t border-r border-[#FBBF24]/80 rounded-tr-[3px] pointer-events-none flex items-center px-1"
                           >
-                            <span className="text-[9px] font-medium text-[#FFFBEB] truncate leading-none">
-                              {clip.transitionIn.type.replace(/-/g, ' ')}
-                            </span>
+                            {inRibbonWidth >= 46 && (
+                              <span className="text-[9px] font-medium text-[#FFFBEB] truncate leading-none">
+                                {SHORT_TRANSITION_LABELS[clip.transitionIn.type] ??
+                                  clip.transitionIn.type.replace(/-/g, ' ')}
+                              </span>
+                            )}
                           </div>
                         )}
 
@@ -843,27 +934,36 @@ export const TimelineWorkbench: React.FC<TimelineWorkbenchProps> = ({
                         {clip.transitionOut && clip.transitionOut.type !== 'none' && (
                           <div
                             title={`Transition Out: ${clip.transitionOut.type} (${clip.transitionOut.duration.toFixed(1)}s)`}
-                            style={{
-                              width: Math.min(widthPx * 0.44, Math.max(18, clip.transitionOut.duration * pixelsPerSecond)),
-                            }}
-                            className="absolute right-0 bottom-0 h-4 bg-[#D97706]/85 border-t border-l border-[#FBBF24]/80 rounded-tl-[3px] pointer-events-none flex items-center justify-end px-1.5"
+                            style={{ width: outRibbonWidth }}
+                            className="absolute right-0 bottom-0 h-3.5 bg-[#D97706]/85 border-t border-l border-[#FBBF24]/80 rounded-tl-[3px] pointer-events-none flex items-center justify-end px-1"
                           >
-                            <span className="text-[9px] font-medium text-[#FFFBEB] truncate leading-none">
-                              {clip.transitionOut.type.replace(/-/g, ' ')}
-                            </span>
+                            {outRibbonWidth >= 46 && (
+                              <span className="text-[9px] font-medium text-[#FFFBEB] truncate leading-none">
+                                {SHORT_TRANSITION_LABELS[clip.transitionOut.type] ??
+                                  clip.transitionOut.type.replace(/-/g, ' ')}
+                              </span>
+                            )}
                           </div>
                         )}
 
-                        {/* Clip Label */}
-                        <div className="relative px-2 pt-1 flex items-center justify-between gap-2 pointer-events-none">
+                        {/* Clip Label + Graded / Speed Indicators */}
+                        <div className="relative px-2 pt-1 flex items-center justify-between gap-1.5 pointer-events-none">
                           <span className="text-[11px] font-medium text-[#F8FAFC] truncate drop-shadow-sm">
                             {clip.name}
                           </span>
-                          {widthPx > 95 && (
-                            <span className="text-[10px] font-mono-tabular text-[#E2E8F0]/90 shrink-0">
-                              {clip.duration.toFixed(1)}s
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0 font-mono-tabular text-[9px]">
+                            {isGradedClip && widthPx > 110 && (
+                              <span className="text-[#93C5FD] font-semibold">FX</span>
+                            )}
+                            {hasSpeedRamp && widthPx > 125 && (
+                              <span className="text-[#FBBF24]">{clip.speed.toFixed(1)}×</span>
+                            )}
+                            {widthPx > 95 && (
+                              <span className="text-[10px] text-[#E2E8F0]/90">
+                                {clip.duration.toFixed(1)}s
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Left Trim Handle */}

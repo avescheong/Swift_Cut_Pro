@@ -5,6 +5,7 @@ import type {
   Track,
   TransitionPreset,
 } from '../types/editor';
+import { DEFAULT_COLOR_GRADE } from '../utils/colorGrading';
 
 export function buildDeterministicWaveform(seed: number, bars = 48): number[] {
   const result: number[] = [];
@@ -185,7 +186,7 @@ export const INITIAL_CLIPS: TimelineClip[] = [
     fadeIn: 0,
     fadeOut: 0,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: { ...DEFAULT_COLOR_GRADE },
     transitionIn: {
       type: 'dip-to-black',
       duration: 0.7,
@@ -219,7 +220,7 @@ export const INITIAL_CLIPS: TimelineClip[] = [
     fadeIn: 0,
     fadeOut: 0,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: { ...DEFAULT_COLOR_GRADE },
     transitionIn: {
       type: 'directional-wipe',
       duration: 0.9,
@@ -253,7 +254,7 @@ export const INITIAL_CLIPS: TimelineClip[] = [
     fadeIn: 0,
     fadeOut: 0,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: { ...DEFAULT_COLOR_GRADE },
     transitionIn: {
       type: 'zoom-push',
       duration: 0.8,
@@ -287,7 +288,7 @@ export const INITIAL_CLIPS: TimelineClip[] = [
     fadeIn: 0,
     fadeOut: 0,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: { ...DEFAULT_COLOR_GRADE },
     transitionIn: {
       type: 'cross-dissolve',
       duration: 0.5,
@@ -328,7 +329,7 @@ export const INITIAL_CLIPS: TimelineClip[] = [
     fadeIn: 1.0,
     fadeOut: 1.5,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: { ...DEFAULT_COLOR_GRADE },
   },
   {
     id: 'clip-audio-rain',
@@ -346,7 +347,7 @@ export const INITIAL_CLIPS: TimelineClip[] = [
     fadeIn: 0.6,
     fadeOut: 0.8,
     transform: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 },
-    color: { brightness: 0, contrast: 0, saturation: 0 },
+    color: { ...DEFAULT_COLOR_GRADE },
   },
 ];
 
@@ -501,9 +502,14 @@ export const WINDOWS_SHORTCUTS = [
   { keys: 'C', action: 'Razor Split tool' },
   { keys: 'Ctrl + K', action: 'Split selected clip at playhead' },
   { keys: 'Q / W', action: 'Trim clip In / Out to playhead' },
+  { keys: 'Ctrl + D', action: 'Duplicate selected clip' },
+  { keys: 'B', action: 'Toggle Before / After split wipe' },
+  { keys: 'Shift + S', action: 'Toggle live RGB / Luma video scopes' },
   { keys: 'N', action: 'Toggle magnetic snapping' },
+  { keys: 'Ctrl + Scroll', action: 'Zoom timeline in / out' },
   { keys: 'Delete', action: 'Delete selected clip' },
   { keys: 'Shift + Delete', action: 'Ripple delete selected clip' },
-  { keys: 'Ctrl + Z / Ctrl + Y', action: 'Undo / Redo edit' },
+  { keys: 'Ctrl + Z / Ctrl + Shift + Z', action: 'Undo / Redo edit' },
   { keys: 'Ctrl + E', action: 'Open 4K Export dialog' },
+  { keys: 'Esc', action: 'Close dialog or deselect clip' },
 ];

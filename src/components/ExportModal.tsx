@@ -22,6 +22,7 @@ interface ExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   project: ProjectSettings;
+  playhead: number;
   timelineDuration: number;
   tracks: Track[];
   clips: TimelineClip[];
@@ -42,10 +43,55 @@ const CODECS_BY_FORMAT: Record<ExportFormat, { id: string; label: string }[]> = 
   webm: [{ id: 'vp9', label: 'VP9 Hardware Profile' }],
 };
 
+interface DeliveryPreset {
+  id: string;
+  label: string;
+  sublabel: string;
+  format: ExportFormat;
+  codec: string;
+  resolutionId: ResolutionPresetId;
+  fps: 24 | 30 | 60;
+  bitrateMbps: number;
+}
+
+const DELIVERY_PRESETS: DeliveryPreset[] = [
+  {
+    id: 'youtube-4k',
+    label: 'YouTube 4K',
+    sublabel: 'MP4 · H.264 · 45 Mbps',
+    format: 'mp4',
+    codec: 'h264',
+    resolutionId: '4k',
+    fps: 30,
+    bitrateMbps: 45,
+  },
+  {
+    id: 'prores-master',
+    label: 'ProRes Master',
+    sublabel: 'MOV · 422 HQ · 120 Mbps',
+    format: 'mov',
+    codec: 'prores422',
+    resolutionId: '4k',
+    fps: 30,
+    bitrateMbps: 120,
+  },
+  {
+    id: 'fast-web-1080',
+    label: 'Fast Web 1080p',
+    sublabel: 'MP4 · 60fps · 16 Mbps',
+    format: 'mp4',
+    codec: 'h264',
+    resolutionId: '1080p',
+    fps: 60,
+    bitrateMbps: 16,
+  },
+];
+
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
   project,
+  playhead,
   timelineDuration,
   tracks,
   clips,
@@ -76,14 +122,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cancelRef = useRef(false);
 
-  // Sync resolution/encoder when modal opens
+  // Sync filename, resolution, encoder and render live idle frame preview when modal opens
   useEffect(() => {
     if (isOpen) {
       setRenderState('idle');
       setProgressPct(0);
       setErrorMsg(null);
+      const baseName = project.name.trim().replace(/\s+/g, '_') || 'FrameCut_Sequence';
+      const resTag = RESOLUTION_PRESETS[project.resolutionId].shortLabel.replace(/\s+/g, '');
+      const hasResTag = /(4k|1440p|1080p|720p)/i.test(baseName);
       setSettings((prev) => ({
         ...prev,
+        filename: hasResTag ? baseName : `${baseName}_${resTag}`,
         resolutionId: project.resolutionId,
         fps: project.fps,
         hardwareEncoder: project.hardwareEncoder,
@@ -93,7 +143,43 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => {
       cancelRef.current = true;
     };
-  }, [isOpen, project.resolutionId, project.fps, project.hardwareEncoder]);
+  }, [isOpen, project.name, project.resolutionId, project.fps, project.hardwareEncoder]);
+
+  // Draw the current graded playhead frame into the preview monitor while idle
+  useEffect(() => {
+    if (!isOpen || renderState !== 'idle') return;
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    renderCompositeFrame({
+      ctx,
+      width: canvas.width,
+      height: canvas.height,
+      timelineTime: playhead,
+      tracks,
+      clips,
+      assets,
+      mediaCache,
+      showSafeMargins: false,
+      applyColorInCanvas: true,
+    });
+  }, [isOpen, renderState, playhead, tracks, clips, assets, mediaCache]);
+
+  // Close dialog on Escape when not actively rendering
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && renderState !== 'rendering') {
+        e.preventDefault();
+        cancelRef.current = true;
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose, renderState]);
 
   // Revoke blob URL on cleanup
   useEffect(() => {
@@ -225,6 +311,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           assets,
           mediaCache,
           showSafeMargins: false,
+          applyColorInCanvas: true,
         });
 
         if (previewCtx && previewCanvasRef.current) {
@@ -303,6 +390,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && renderState !== 'rendering') {
+          cancelRef.current = true;
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
     >
       <div className="w-full max-w-[780px] bg-[#14171D] border border-[#2A303E] rounded-lg overflow-hidden shadow-2xl">
@@ -331,6 +424,48 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-[#262B36]">
           {/* Left Settings Column */}
           <div className="md:col-span-7 p-5 space-y-4 text-[12px]">
+            {/* One-Click Delivery Presets */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-medium text-[#94A3B8]">Quick Delivery Presets</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {DELIVERY_PRESETS.map((preset) => {
+                  const isMatch =
+                    settings.format === preset.format &&
+                    settings.codec === preset.codec &&
+                    settings.resolutionId === preset.resolutionId &&
+                    settings.fps === preset.fps;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={`export-preset-${preset.id}`}
+                      disabled={renderState === 'rendering'}
+                      onClick={() =>
+                        setSettings((s) => ({
+                          ...s,
+                          format: preset.format,
+                          codec: preset.codec,
+                          resolutionId: preset.resolutionId,
+                          fps: preset.fps,
+                          bitrateMbps: preset.bitrateMbps,
+                        }))
+                      }
+                      className={`p-2 rounded border text-left transition-colors cursor-pointer ${
+                        isMatch
+                          ? 'bg-[#3B82F6]/15 border-[#3B82F6] text-[#F1F5F9]'
+                          : 'bg-[#0D0F13] border-[#262B36] text-[#CBD5E1] hover:border-[#3A4252]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold truncate">{preset.label}</div>
+                      <div className="text-[9px] font-mono-tabular text-[#848EA3] truncate mt-0.5">
+                        {preset.sublabel}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <label className="block space-y-1.5">
               <span className="text-[11px] font-medium text-[#94A3B8]">Output File Name</span>
               <div className="flex items-center">
@@ -493,19 +628,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="aspect-video bg-[#080A0E] rounded border border-[#232834] overflow-hidden relative flex items-center justify-center">
                 <canvas
                   ref={previewCanvasRef}
+                  data-testid="export-preview-canvas"
                   width={320}
                   height={180}
-                  className={`w-full h-full object-contain ${
-                    renderState === 'idle' ? 'opacity-30' : 'opacity-100'
-                  }`}
+                  className="w-full h-full object-contain opacity-100"
                 />
                 {renderState === 'idle' && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
-                    <Cpu className="w-5 h-5 text-[#3B82F6] mb-1.5" aria-hidden="true" />
-                    <span className="text-[12px] font-medium text-[#E2E8F0]">
+                  <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between gap-2 text-left">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#E2E8F0]">
+                      <Cpu className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" aria-hidden="true" />
                       {activeResolution.shortLabel} · {settings.format.toUpperCase()}
                     </span>
-                    <span className="text-[11px] text-[#7E889C] mt-0.5">
+                    <span className="text-[10px] font-mono-tabular text-[#CBD5E1] truncate">
                       {stats.encoderDisplayName}
                     </span>
                   </div>
